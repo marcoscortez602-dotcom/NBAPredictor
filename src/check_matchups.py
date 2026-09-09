@@ -20,7 +20,7 @@ import pandas as pd
 pd.set_option("display.max_columns", None)
 pd.set_option("display.width", None)
 
-GAME_ID = "0022201135"
+GAME_ID = "0022101220"
 
 print(f"Fetching matchup data for game {GAME_ID}...\n")
 
@@ -73,10 +73,10 @@ def find_player_matchups(df, player_name, cols=friendly_cols):
 
     combined = pd.concat([on_offense, on_defense], ignore_index=True)
     return combined[["Role"] + cols]
-
+print(df["Player"].unique())
 
 # ---- Set this to whichever player you want to isolate ----
-TARGET_PLAYER = "S. Curry"
+TARGET_PLAYER = "D. Cousins"
 
 player_matchups = find_player_matchups(df, TARGET_PLAYER)
 
@@ -89,21 +89,11 @@ else:
     print("(Role shows whether they were the offensive player or the defender):\n")
     print(player_matchups)
 
-print("\n" + "=" * 70)
-print("WHAT THIS MEANS")
-print("=" * 70)
-print("""
-Each row here is one offense/defense player pairing for this game:
-  - Player / Defender: the offensive player and the defender guarding them
-  - MatchupMins: how long that specific pairing was on court together
-  - PtsScored: points the offensive player scored while guarded by that defender
-  - MatchupFGM/FGA: shooting stats specific to that matchup
+"""
+PDelta = PtsScored (vs this defender) - Season PPG (baseline)
 
-This is exactly the shape of data PDelta needs:
-    PDelta = PtsScored (vs this defender) - Season PPG (baseline)
-
-Next steps if this worked:
+NEXT
   1. Loop this over every game in a season to build a full matchup dataset
   2. Filter out pairings with very few MatchupMins (small sample, unreliable)
   3. Aggregate by player-pair across the season, not just one game
-""")
+"""

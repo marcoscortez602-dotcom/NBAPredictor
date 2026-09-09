@@ -10,8 +10,9 @@ Usage:
 
 from nba_api.stats.endpoints import leaguegamefinder
 
-
-def get_games(season="2022-23", season_type="Regular Season", team_id=None):
+#CHANGE SEASON HERE AND SEASON VARIABLE BELOW
+#FORMAT "2025-26"
+def get_games(season="2021-22", season_type="Regular Season", team_id=None):
     """Return a DataFrame of games for a given season.
 
     Column names are normalized to uppercase, same convention used
@@ -28,7 +29,7 @@ def get_games(season="2022-23", season_type="Regular Season", team_id=None):
 
 
 if __name__ == "__main__":
-    season = "2022-23"
+    season = "2021-22"
 
     print(f"Fetching games for {season}...\n")
     games = get_games(season=season)
