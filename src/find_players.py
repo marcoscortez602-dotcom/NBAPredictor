@@ -14,7 +14,11 @@ from nba_api.stats.endpoints import playergamelog
 
 
 def search_player(name_fragment):
-    """Search players by partial name match. Returns list of matches."""
+    """
+    Search players by partial name match. Returns list of matches.
+    Must be in the full name, first name or last name
+    example: Lebron James, Lebron or James
+    """
     matches = [
         p for p in players.get_players()
         if name_fragment.lower() in p["full_name"].lower()
@@ -24,7 +28,6 @@ def search_player(name_fragment):
 
 def get_game_log(player_id, season="2022-23"):
     """Return a DataFrame of a player's games for a given season.
-
     Column names are normalized to uppercase, since nba_api endpoints
     are inconsistent about casing (e.g. PlayerGameLog returns "Game_ID"
     while LeagueGameFinder returns "GAME_ID"). Normalizing avoids
@@ -35,11 +38,10 @@ def get_game_log(player_id, season="2022-23"):
     df.columns = df.columns.str.upper()
     return df
 
-
 if __name__ == "__main__":
-    # ---- Change this to whichever player you want to look up ----
-    search_name = "curry"
-    season = "2022-23"
+    # ---- Change this to whichever player/season you want to look up ----
+    search_name = "Lebron James"
+    season = "2024-25"
 
     print(f"Searching for players matching '{search_name}'...\n")
     matches = search_player(search_name)
@@ -51,11 +53,12 @@ if __name__ == "__main__":
             print(f"  {p['id']}  -  {p['full_name']}")
 
         # Use the first ACTIVE match as an example (avoids retired players
-        # like Dell Curry, whose game log for a recent season is empty)
+        # whose game log for a recent season is empty)
         active_matches = [p for p in matches if p["is_active"]]
         chosen = active_matches[0] if active_matches else matches[0]
         print(f"\nPulling {season} game log for {chosen['full_name']}...\n")
 
+        #Player's game logs for that season
         df = get_game_log(chosen["id"], season=season)
 
         if df.empty:
@@ -64,6 +67,6 @@ if __name__ == "__main__":
         else:
             # Columns are normalized to uppercase in get_game_log(), so
             # GAME_ID works here regardless of the endpoint's raw casing.
-            print(df[["GAME_ID", "GAME_DATE", "MATCHUP", "PTS"]].head(10))
+            print(df[["GAME_ID", "GAME_DATE", "MATCHUP", "PTS"]])
             print("\nCopy any GAME_ID above into check_matchups_v3.py to see")
             print("that player's specific defender matchups for that game.")

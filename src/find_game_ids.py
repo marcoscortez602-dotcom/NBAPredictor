@@ -13,15 +13,16 @@ from nba_api.stats.endpoints import leaguegamefinder
 #CHANGE SEASON HERE AND SEASON VARIABLE BELOW
 #FORMAT "2025-26"
 def get_games(season="2021-22", season_type="Regular Season", team_id=None):
-    """Return a DataFrame of games for a given season.
 
+    """Return a DataFrame of games for a given season.
     Column names are normalized to uppercase, same convention used
-    across all scripts in this project (see find_players.py for why).
+    across all scripts in this project
     """
     gamefinder = leaguegamefinder.LeagueGameFinder(
         team_id_nullable=team_id,
         season_nullable=season,
         season_type_nullable=season_type,
+        timeout = 60
     )
     df = gamefinder.get_data_frames()[0]
     df.columns = df.columns.str.upper()
