@@ -3,6 +3,12 @@ import time
 from find_players import search_player, get_game_log
 from check_matchups import find_player_matchups, clean_matchups
 from nba_api.stats.endpoints import boxscorematchupsv3
+from pathlib import Path
+from find_game_ids import get_season_games
+
+#Filepath where to save raw matchup csv files
+#Used in
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 
 
 def get_season_game_ids(player_name, season):
@@ -45,10 +51,85 @@ def pull_season_matchups(player_id, game_ids):
         return pd.DataFrame()
     return pd.concat(season_rows, ignore_index=True)
 
+def pull_game_matchups(game_id):
+    """
+    Return all matchup data for one game
+    """
+    matchups = boxscorematchupsv3.BoxScoreMatchupsV3(game_id=game_id)
+    df = matchups.get_data_frames()[0]
+    return clean_matchups(df)
 
+
+
+def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
+    """
+
+    :param season: target season formatted 2020-21
+    :param limit: Game limit we want to stop at, none = full season
+    :param checkpoint_every: write to disk ever x games
+    :return:
+    """
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    path = DATA_DIR / f"matchups_{season.replace('-', '_')}.csv"
+
+    #Fetch all games from season
+    games = get_season_games(season)
+    #If we have a limit, shrink games df to that size
+    if limit:
+        games = games.head(limit)
+    #create dictionary with GAME_ID : Date pairing
+    date_lookup = dict(zip(games["GAME_ID"], games["GAME_DATE"]))
+
+    #Checks if filepath we are saving to already has been created
+    if path.exists():
+        #Existing csv file already created is pulled and loaded as dataframe
+        existing = pd.read_csv(path, dtype={"GameID": str})
+        #done set is created using all games previously saved
+        done = set(existing["GameID"])
+
+    #SeasonMatchup filepath has not been created yet
+    else:
+        existing = pd.DataFrame()
+        done = set()
+    #list of new games to be collected this run
+    new_frames = []
+    #loops through games df
+    for game_id in games["GAME_ID"]:
+        #if that game already has been saved to csv file, skip it
+        if game_id in done:
+            continue
+
+        try:
+            #Pull full matchup table from game
+            df = pull_game_matchups(game_id)
+            #Adds GameDate column and appends the date to the df
+            df["GameDate"] = date_lookup[game_id]
+            new_frames.append(df)
+        except Exception as e:
+            print(f"Skipping game {game_id}: {e}")
+        time.sleep(0.6)
+
+        #Checkpoint: we write new frames onto existing and save it to csv
+        if len(new_frames) >= checkpoint_every:
+            existing = pd.concat([existing] + new_frames, ignore_index=True)
+            existing.to_csv(path, index=False)
+            new_frames = []
+            print(f"Saved checkpoint: {existing['GameID'].nunique()} games")
+    #left over games remaining handled
+    if new_frames:
+        existing = pd.concat([existing] + new_frames, ignore_index=True)
+        existing.to_csv(path, index=False)
+
+    print(f"Done. {existing['GameID'].nunique()} games saved to {path}")
+    return existing
 
 if __name__ == "__main__":
-    player_id, game_ids = get_season_game_ids("Stephen Curry", "2022-23")
+    SEASON = "2021-22"
+    df = pull_season_matchups_all(SEASON, limit=50)
+    print(df.shape, df["GameID"].nunique())
 
+    """
+    player_id, game_ids = get_season_game_ids("Lebron James", "2022-23")
     season_df = pull_season_matchups(player_id, game_ids)
-    season_df.to_csv("curry_2022_23_matchups.csv", index=False)
+    season_df.to_csv("James_2022_23_matchups.csv", index=False)
+    """
