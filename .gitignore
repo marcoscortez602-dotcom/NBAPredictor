@@ -1,1 +1,4 @@
 /data/raw/
+.idea/
+__pycache__/
+venv/
