@@ -1,3 +1,11 @@
+"""
+Pulls matchup data for every game in a season (one row per offensive
+player vs. defender per game). Resumable, with checkpoints.
+
+Reads:   NBA API (BoxScoreMatchupsV3)
+Writes:  data/raw/matchups_<season>.csv
+"""
+
 import pandas as pd
 import time
 from find_players import search_player, get_game_log
@@ -134,9 +142,3 @@ if __name__ == "__main__":
     SEASON = "2021-22"
     df = pull_season_matchups_all(SEASON, limit=None)
     print(df.shape, df["GameID"].nunique())
-
-    """
-    player_id, game_ids = get_season_game_ids("Lebron James", "2022-23")
-    season_df = pull_season_matchups(player_id, game_ids)
-    season_df.to_csv("James_2022_23_matchups.csv", index=False)
-    """

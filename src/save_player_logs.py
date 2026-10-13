@@ -1,3 +1,10 @@
+"""
+Saves official box-score stats for every player-game in a season.
+
+Reads:   NBA API (LeagueGameLog)
+Writes:  data/raw/player_game_logs_<season>.csv
+"""
+
 from pathlib import Path
 import pandas as pd
 from nba_api.stats.endpoints import leaguegamelog

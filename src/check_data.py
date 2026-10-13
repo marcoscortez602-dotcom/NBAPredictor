@@ -1,3 +1,11 @@
+"""
+Validation checks on the raw matchup file: duplicates, dates, rows per game,
+and matchup points vs. real box-score totals. Prints results only.
+
+Reads:   data/raw/matchups_<season>.csv, NBA API (for comparison)
+Writes:  nothing
+"""
+
 import pandas as pd
 from nba_api.stats.static import players
 from build_season_matchups import matchups_path

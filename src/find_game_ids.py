@@ -1,11 +1,8 @@
 """
-Game ID finder.
+Gets the list of regular-season game IDs and dates for a season.
 
-Pulls a list of games (with their Game IDs) for a given season, so you
-can feed those IDs into check_matchups_v3.py or other scripts.
-
-Usage:
-    python find_game_ids.py
+Reads:   NBA API (LeagueGameFinder)
+Writes:  nothing (returns a DataFrame: GAME_ID, GAME_DATE)
 """
 import pandas as pd
 from nba_api.stats.endpoints import leaguegamefinder
