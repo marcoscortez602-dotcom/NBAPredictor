@@ -25,6 +25,7 @@ def load_player_logs(season):
                              "PTS": "BoxPTS"}))
 
 #Takes both tables and returns the matchup table with three new columns
+#Adjusted points -> matchup datas points-per-defender scaled to match official box score
 def add_adjusted_points(matchups, logs):
     keys = ["GameID", "PlayerID"]
     out = matchups.copy()
