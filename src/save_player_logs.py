@@ -1,0 +1,25 @@
+from pathlib import Path
+import pandas as pd
+from nba_api.stats.endpoints import leaguegamelog
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
+
+def pull_player_logs(season):
+    log = leaguegamelog.LeagueGameLog(
+        season=season,
+        season_type_all_star="Regular Season",
+        player_or_team_abbreviation="P",
+        timeout=60,
+    )
+    return log.get_data_frames()[0]
+
+def main():
+    season = "2021-22"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    df = pull_player_logs(season)
+    path = DATA_DIR / f"player_game_logs_{season.replace('-', '_')}.csv"
+    df.to_csv(path, index=False)
+    print(df.shape, "saved to", path)
+
+if __name__ == "__main__":
+    main()
