@@ -35,7 +35,7 @@ def get_season_games(season, season_type="Regular Season"):
     df = get_games(season=season, season_type=season_type)
     games = df[["GAME_ID", "GAME_DATE"]].drop_duplicates("GAME_ID").copy()
     games["GAME_DATE"] = pd.to_datetime(games["GAME_DATE"])
-    games = games.sort_values("GAME_DATE").reset_index(drop=True)
+    games = games.sort_values(["GAME_DATE", "GAME_ID"]).reset_index(drop=True)
     return games
 
 

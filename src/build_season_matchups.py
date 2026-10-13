@@ -52,14 +52,11 @@ def pull_season_matchups(player_id, game_ids):
     return pd.concat(season_rows, ignore_index=True)
 
 def pull_game_matchups(game_id):
-    """
-    Return all matchup data for one game
-    """
-    matchups = boxscorematchupsv3.BoxScoreMatchupsV3(game_id=game_id)
-    df = matchups.get_data_frames()[0]
-    return clean_matchups(df)
+    matchups = boxscorematchupsv3.BoxScoreMatchupsV3(game_id=game_id, timeout=15)
+    return clean_matchups(matchups.get_data_frames()[0])
 
-
+def matchups_path(season):
+    return DATA_DIR / f"matchups_{season.replace('-', '_')}.csv"
 
 def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
     """
@@ -70,7 +67,7 @@ def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
     :return:
     """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    path = DATA_DIR / f"matchups_{season.replace('-', '_')}.csv"
+    path = matchups_path(season)
 
     #Fetch all games from season
     games = get_season_games(season)
@@ -93,6 +90,8 @@ def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
         done = set()
     #list of new games to be collected this run
     new_frames = []
+    #counts failed pulls in a row, used to trigger a cooldown when the NBA site throttles us
+    failures = 0
     #loops through games df
     for game_id in games["GAME_ID"]:
         #if that game already has been saved to csv file, skip it
@@ -100,14 +99,22 @@ def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
             continue
 
         try:
-            #Pull full matchup table from game
             df = pull_game_matchups(game_id)
-            #Adds GameDate column and appends the date to the df
-            df["GameDate"] = date_lookup[game_id]
+            df["GameDate"] = date_lookup[game_id].strftime("%Y-%m-%d")
             new_frames.append(df)
+            #a success resets the failure streak
+            failures = 0
         except Exception as e:
             print(f"Skipping game {game_id}: {e}")
-        time.sleep(0.6)
+            failures += 1
+            #after 3 failures in a row, pause so the throttling can clear
+            if failures >= 3:
+                print("Several failures in a row. Cooling down for 2 minutes.")
+                time.sleep(120)
+                failures = 0
+
+        #pause after every game (success or failure) so we don't hammer the server
+        time.sleep(1.0)
 
         #Checkpoint: we write new frames onto existing and save it to csv
         if len(new_frames) >= checkpoint_every:
@@ -125,7 +132,7 @@ def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
 
 if __name__ == "__main__":
     SEASON = "2021-22"
-    df = pull_season_matchups_all(SEASON, limit=50)
+    df = pull_season_matchups_all(SEASON, limit=None)
     print(df.shape, df["GameID"].nunique())
 
     """
