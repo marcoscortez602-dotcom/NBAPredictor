@@ -1,5 +1,7 @@
 """
-Feasibility check v2: ...
+Matchup cleaning helpers: clean_matchups renames the raw NBA API columns
+(used by build_season_matchups.py). Running the file directly pulls one
+game as a demo.
 """
 
 from nba_api.stats.endpoints import boxscorematchupsv3

@@ -42,8 +42,6 @@ def add_adjusted_points(matchups, logs):
     out["AdjPts"] = out["PtsScored"] * scale
     return out
 
-
-
 #Verify result
 def check_adjusted(matchups, out):
     print("rows before/after:", len(matchups), len(out))   # must be equal

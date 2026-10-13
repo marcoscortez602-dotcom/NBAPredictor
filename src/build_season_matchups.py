@@ -15,7 +15,6 @@ from pathlib import Path
 from find_game_ids import get_season_games
 
 #Filepath where to save raw matchup csv files
-#Used in
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 
 
