@@ -4,3 +4,4 @@ data/raw/
 .venv/
 venv/
 .idea/
+playground.py 
