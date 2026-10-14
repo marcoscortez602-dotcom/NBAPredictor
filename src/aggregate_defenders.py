@@ -31,7 +31,7 @@ def aggregate_by_defender(df, player_id, pts_col="PtsScored", before=None):
         mask &= df["GameDate"] < before
     rows = df[mask].copy()
 
-    rows["Minutes"] = rows["MatchupMins"].apply(parse_matchup_minutes)
+    rows["Minutes"] = rows["MatchupMins"].apply(parse_matchup_minutes).astype(float)
 
     agg = (rows.groupby(["DefenderID", "Defender"])
                .agg(Minutes=("Minutes", "sum"),
