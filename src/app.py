@@ -3,6 +3,8 @@
 import streamlit as st
 import find_players as fp
 
+# to run this app, use the command: streamlit run src/app.py
+
 st.title("NBA Player Prediction")
 st.write("Hello, world! This is a simple Streamlit app for NBA player prediction.")
 
