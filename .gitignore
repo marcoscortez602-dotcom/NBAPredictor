@@ -4,4 +4,5 @@ data/raw/
 .venv/
 venv/
 .idea/
-playground.py 
+playground.py
+data/processed/

@@ -8,11 +8,13 @@ Writes:  data/raw/matchups_<season>.csv
 
 import pandas as pd
 import time
+import sys
 from find_players import search_player, get_game_log
 from check_matchups import find_player_matchups, clean_matchups
 from nba_api.stats.endpoints import boxscorematchupsv3
 from pathlib import Path
 from find_game_ids import get_season_games
+
 
 #Filepath where to save raw matchup csv files
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
@@ -138,6 +140,6 @@ def pull_season_matchups_all(season, limit=None, checkpoint_every=25):
     return existing
 
 if __name__ == "__main__":
-    SEASON = "2021-22"
+    SEASON = sys.argv[1] if len(sys.argv) > 1 else "2021-22"
     df = pull_season_matchups_all(SEASON, limit=None)
     print(df.shape, df["GameID"].nunique())

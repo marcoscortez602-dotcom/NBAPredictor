@@ -5,6 +5,7 @@ Reads:   NBA API (LeagueGameLog)
 Writes:  data/raw/player_game_logs_<season>.csv
 """
 
+import sys
 from pathlib import Path
 import pandas as pd
 from nba_api.stats.endpoints import leaguegamelog
@@ -21,7 +22,7 @@ def pull_player_logs(season):
     return log.get_data_frames()[0]
 
 def main():
-    season = "2021-22"
+    season = sys.argv[1] if len(sys.argv) > 1 else "2021-22"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     df = pull_player_logs(season)
     path = DATA_DIR / f"player_game_logs_{season.replace('-', '_')}.csv"
