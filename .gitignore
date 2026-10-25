@@ -5,3 +5,5 @@ data/raw/
 venv/
 .idea/
 playground.py 
+.ipynb_checkpoints/
+explore.ipynb
