@@ -4,5 +4,7 @@ data/raw/
 .venv/
 venv/
 .idea/
+.ipynb_checkpoints/
+explore.ipynb
 playground.py
 data/processed/
