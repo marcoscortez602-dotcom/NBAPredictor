@@ -18,11 +18,21 @@ def load_matchups(season):
 #Read box scores and rename columns to match matchup csv names
 def load_player_logs(season):
     path = DATA_DIR / f"player_game_logs_{season.replace('-', '_')}.csv"
-    logs = pd.read_csv(path, dtype={"GAME_ID": str})
-    return (logs[["GAME_ID", "PLAYER_ID", "PTS"]]
-            .rename(columns={"GAME_ID": "GameID",
-                             "PLAYER_ID": "PlayerID",
-                             "PTS": "BoxPTS"}))
+    logs = pd.read_csv(path, dtype={"GAME_ID": str}, parse_dates=["GAME_DATE"])
+    logs = logs.rename(columns={"GAME_ID": "GameID",
+                                "PLAYER_ID": "PlayerID",
+                                "PLAYER_NAME": "PlayerName",
+                                "TEAM_ID": "TeamID",
+                                "GAME_DATE": "GameDate",
+                                "MATCHUP": "Matchup",
+                                "MIN": "Min",
+                                "PTS": "BoxPTS",
+                                "REB": "BoxREB",
+                                "AST": "BoxAST"})
+    logs["Season"] = season
+    return logs[["Season", "GameID", "GameDate", "PlayerID", "PlayerName",
+                 "TeamID", "Matchup", "Min", "BoxPTS", "BoxREB", "BoxAST"]]
+
 
 #Takes both tables and returns the matchup table with three new columns
 #Adjusted points -> matchup datas points-per-defender scaled to match official box score
@@ -34,7 +44,7 @@ def add_adjusted_points(matchups, logs):
     out["MatchupTotal"] = out.groupby(keys)["PtsScored"].transform("sum")
 
     #Attach the real box-score points
-    out = out.merge(logs, on=keys, how="left")
+    out = out.merge(logs[["GameID", "PlayerID", "BoxPTS"]], on=keys, how="left")
 
     #Scale values falling back to no change when it can't be computed
     #ok handles matchup total being 0 and BoxPTS being missing
@@ -42,6 +52,17 @@ def add_adjusted_points(matchups, logs):
     scale = np.where(ok, out["BoxPTS"] / out["MatchupTotal"], 1.0)
     out["AdjPts"] = out["PtsScored"] * scale
     return out
+
+def load_matchups_multi(seasons):
+    frames = []
+    for season in seasons:
+        m = load_matchups(season)
+        m["Season"] = season
+        frames.append(m)
+    return pd.concat(frames, ignore_index=True)
+
+def load_player_logs_multi(seasons):
+    return pd.concat([load_player_logs(s) for s in seasons], ignore_index=True)
 
 #Verify result
 def check_adjusted(matchups, out):
@@ -64,6 +85,7 @@ def check_adjusted(matchups, out):
           (per_pg["Diff"].abs() < 0.01).sum())
     print(len(gap))
     print(gap["BoxPTS"].describe())
+
 
 def main():
     season = "2021-22"

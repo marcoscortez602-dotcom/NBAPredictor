@@ -21,7 +21,9 @@ def parse_matchup_minutes(value):
         return int(minutes) + int(seconds) / 60
     return float(text)
 
-def aggregate_by_defender(df, player_id, pts_col="PtsScored", before=None):
+#Returns player per defender DF:
+#DefenderID - Minutes - Pts - FGM - FGA - Games
+def aggregate_by_defender(df, player_id, pts_col="AdjPts", before=None):
     if pts_col not in df.columns:
         raise ValueError(f"'{pts_col}' not in DataFrame. "
                          "Run add_adjusted_points first to create AdjPts.")
