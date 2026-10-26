@@ -45,7 +45,7 @@ def add_form_features(spine, stats=STATS, windows=WINDOWS):
     Add features built from each player's PREVIOUS games only:
       GamesBefore / SeasonGamesBefore   how many earlier games he has
       RestDays                          days since his previous game
-      <stat>_SeasonAvg                  average so far this season
+      <stat>_SeasonAvg                   average so far this season
       <stat>_CareerAvg                  average over all earlier games
       <stat>_Last5 / _Last10            average of his last 5 / 10 games
     for PTS, REB, AST and Min. shift(1) is what keeps the current game out.
