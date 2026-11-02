@@ -1,11 +1,13 @@
 """
 Shared modeling code, so everyone on the team gets identical rows, features and
 metrics. Import this from your own notebook; do not copy the logic into it.
+
     import sys
     sys.path.append("../src")          # from a notebook in notebooks/
     from modeling_common import *
 
 Typical use:
+
     df = load_table()
     train, val = split(df)
     results = run_experiments({"LinearRegression": LinearRegression()}, train, val)
