@@ -219,6 +219,10 @@ def main():
     table.to_csv(path, index=False)
     print("\nsaved", path, table.shape)
 
+    # shareable copy without the test season, so nobody sees it before the final evaluation
+    trainval = table[table["Split"] != "test"]
+    trainval.to_csv(PROCESSED_DIR / "features_trainval.csv", index=False)
+    print("saved", PROCESSED_DIR / "features_trainval.csv", trainval.shape)
 
 if __name__ == "__main__":
     main()
