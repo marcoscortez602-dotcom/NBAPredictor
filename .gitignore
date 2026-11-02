@@ -8,3 +8,4 @@ venv/
 explore.ipynb
 playground.py
 data/processed/
+.DS_Store
