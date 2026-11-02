@@ -126,6 +126,10 @@ def main():
     print("seasons found on disk:", seasons)
     logs = load_player_logs_multi(seasons)
 
+    n_before = len(logs)
+    logs = logs[logs["Min"] > 0].reset_index(drop=True)   # keep only games the player actually played
+    print(f"dropped {n_before - len(logs)} rows where the player played 0 minutes")
+
     spine = add_form_features(add_opponent_and_home(logs))
     spine["Split"] = spine["Season"].map(assign_split)
     print("spine shape:", spine.shape)
