@@ -3,9 +3,12 @@ The blended final model: the average of three models that tied for best on
 validation. Each member is fit on its own feature set; the blend is the
 (equally weighted) mean of their predictions.
 
-Why equal weights: tuning weights on the validation season would be one more
-choice picked on validation (and would flatter the result). A plain average
-adds no tuning.
+Best Validation Models chosen for blend:
+1. Ridge alpha=100 on +v1 is the overall best single model.
+    It is a regularized linear model with the shrunk P-Delta v1 column.
+2. LightGBM default on +both +exposure is the best tree model
+3. Gradient boosting shallow on +both +exposure is the second-best tree model.
+    Its depth is limited to 2, so it behaves quite differently from LightGBM.
 
 Usage:
     from ensemble_model import EnsembleBlend
