@@ -1,0 +1,120 @@
+"""
+The Claude tool-calling agent. The user asks a question in plain English; Claude
+decides which of our tools to call (agent_tools.py), reads the results, calls
+more tools if it needs to, and writes the answer. Claude never computes a
+prediction itself: every number comes from a tool result.
+
+The loop (reason -> act -> observe -> repeat):
+    1. send the question, the tool descriptions and the conversation so far
+    2. if Claude asks for tools, run them and send the results back, then repeat
+    3. when Claude answers in text, stop
+
+Setup (once):
+    pip install anthropic
+    set the ANTHROPIC_API_KEY environment variable to your API key
+    (optional) set AGENT_MODEL to override the model name
+
+Usage:
+    python src/agent.py "Who should I start tonight, Edwards at DEN or Booker vs LAL?"
+    python src/agent.py                  # interactive: type questions, blank line to quit
+
+From Python / Streamlit:
+    from agent import run_agent
+    from agent_tools import AgentTools
+    tools = AgentTools()                 # loads data and the final model once
+    answer, steps = run_agent("How many points will Curry score against Denver?", tools)
+    # steps = the tools Claude called, in order, for display
+
+Reads:   everything agent_tools reads; needs internet access and an API key
+Writes:  nothing
+"""
+import json
+import os
+import sys
+
+DEFAULT_MODEL = "claude-sonnet-5-5"
+MAX_TURNS = 8                    # stop a runaway loop
+MAX_TOKENS = 1200
+
+
+def system_prompt(tools):
+    through = tools.data_through
+    return f"""You are an NBA player points assistant. You answer questions about how many points players \
+will score using the team's own tools. The tools hold all the data and the prediction model.
+
+Rules:
+- Every number you give must come from a tool result. Never estimate, guess or recall a number yourself.
+- To predict, you need a player (use find_player to get the PlayerID), an opponent, a date and whether \
+the player's team is at home. If the user leaves out the date, use the day after the data ends ({through}) \
+and say you did. If the user leaves out home or away, ask. If a player name matches several people, ask which.
+- The data runs through {through}. Predictions use only games before the date asked about.
+- predict_points gives a single estimate. The model's typical error is about 5 points per game, so say that \
+single-game predictions are uncertain and never present one as a sure thing. Do not invent a range; \
+use the typical error from the tool result.
+- For "who should I start" questions, use compare_players. If the gap is smaller than the typical error, say it is close.
+- get_matchup_info shows P-Delta, our matchup measure. In testing it adds only a very small improvement, so \
+mention it as context, not as a strong reason.
+- If a tool returns an error, tell the user what it says in plain words, and try another way if one exists.
+- Keep answers short: the recommendation or number first, then one or two sentences of reasons from the tool results."""
+
+
+def run_agent(question, tools, client=None, model=None, history=None, verbose=False):
+    """
+    Answer one question. Returns (answer_text, steps), where steps is a list of
+    {"tool", "input", "result"} in the order Claude called them.
+
+    history: optional earlier messages, to continue a conversation.
+    """
+    if client is None:
+        try:
+            import anthropic
+        except ImportError:
+            sys.exit("The anthropic package is missing. Run: pip install anthropic")
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            sys.exit("Set the ANTHROPIC_API_KEY environment variable first.")
+        client = anthropic.Anthropic()
+    model = model or os.environ.get("AGENT_MODEL", DEFAULT_MODEL)
+    system = system_prompt(tools)
+    messages = list(history or []) + [{"role": "user", "content": question}]
+    steps = []
+
+    for _ in range(MAX_TURNS):
+        response = client.messages.create(model=model, max_tokens=MAX_TOKENS, system=system,
+                                          tools=tools.schemas, messages=messages)
+        messages.append({"role": "assistant", "content": response.content})
+        calls = [b for b in response.content if b.type == "tool_use"]
+        if not calls:                                          # Claude is done
+            text = "".join(b.text for b in response.content if b.type == "text").strip()
+            return text, steps
+        results = []
+        for call in calls:
+            result = tools.run(call.name, dict(call.input))
+            steps.append({"tool": call.name, "input": dict(call.input), "result": result})
+            if verbose:
+                print(f"  -> {call.name}({json.dumps(call.input)})")
+            results.append({"type": "tool_result", "tool_use_id": call.id,
+                            "content": json.dumps(result)})
+        messages.append({"role": "user", "content": results})
+    return ("I could not finish this within the allowed number of steps. "
+            "Try asking a simpler question."), steps
+
+
+def main():
+    from agent_tools import AgentTools
+    print("Loading data and the final model (this takes a moment)...")
+    tools = AgentTools()
+    print(f"Ready. Data runs through {tools.data_through}.\n")
+    if len(sys.argv) > 1:                                   # one question from the command line
+        answer, _ = run_agent(" ".join(sys.argv[1:]), tools, verbose=True)
+        print("\n" + answer)
+        return
+    while True:                                             # interactive
+        q = input("Question (blank to quit): ").strip()
+        if not q:
+            break
+        answer, _ = run_agent(q, tools, verbose=True)
+        print("\n" + answer + "\n")
+
+
+if __name__ == "__main__":
+    main()
