@@ -1,4 +1,3 @@
-# frontend development using streamlit
 """
 Homepage of the NBA Points Predictor web app (Streamlit)
 
@@ -17,7 +16,6 @@ Reads:  nothing (the numbers are from final_fit.ipynb, validation season 2024-25
 Writes: nothing
 """
 import streamlit as st
-# to run this app, use the command: streamlit run src/app.py
 
 st.set_page_config(page_title="NBA Points Predictor", layout="wide")
 
