@@ -32,6 +32,8 @@ import json
 import os
 import sys
 
+import pandas as pd
+
 DEFAULT_MODEL = "claude-sonnet-5-5"
 MAX_TURNS = 8                    # stop a runaway loop
 MAX_TOKENS = 1200
@@ -39,20 +41,27 @@ MAX_TOKENS = 1200
 
 def system_prompt(tools):
     through = tools.data_through
+    default_date = str((tools.fb.last_date + pd.Timedelta(days=1)).date())
     return f"""You are an NBA player points assistant. You answer questions about how many points players \
 will score using the team's own tools. The tools hold all the data and the prediction model.
 
 Rules:
 - Every number you give must come from a tool result. Never estimate, guess or recall a number yourself.
 - To predict, you need a player (use find_player to get the PlayerID), an opponent, a date and whether \
-the player's team is at home. If the user leaves out the date, use the day after the data ends ({through}) \
+the player's team is at home. If the user leaves out the date, use {default_date} (the day after the data ends) \
 and say you did. If the user leaves out home or away, ask. If a player name matches several people, ask which.
 - The data runs through {through}. Predictions use only games before the date asked about.
+- You do not know the schedule. If the user names a game, assume it is real and predict it, but do not claim \
+that the game is actually scheduled.
+- The conversation continues across questions: if the user answers a question you asked, combine the answer \
+with what they said earlier instead of starting over.
 - predict_points gives a single estimate. The model's typical error is about 5 points per game, so say that \
 single-game predictions are uncertain and never present one as a sure thing. Do not invent a range; \
 use the typical error from the tool result.
 - For "who should I start" questions, use compare_players. If the gap is smaller than the typical error, say it is close.
-- get_matchup_info shows P-Delta, our matchup measure. In testing it adds only a very small improvement, so \
+- get_matchup_info shows P-Delta, our matchup measure. Report it as the percent figure the tool gives \
+(for example "about 8% above his own average against that rotation"), never as points per game, and never add \
+it to the prediction. In testing it adds only a very small improvement, so \
 mention it as context, not as a strong reason.
 - If a tool returns an error, tell the user what it says in plain words, and try another way if one exists.
 - Keep answers short: the recommendation or number first, then one or two sentences of reasons from the tool results."""
@@ -63,7 +72,8 @@ def run_agent(question, tools, client=None, model=None, history=None, verbose=Fa
     Answer one question. Returns (answer_text, steps), where steps is a list of
     {"tool", "input", "result"} in the order Claude called them.
 
-    history: optional earlier messages, to continue a conversation.
+    history: pass the same empty list on every call to keep a conversation going;
+    it is extended in place with each question, tool call and answer.
     """
     if client is None:
         try:
@@ -75,7 +85,8 @@ def run_agent(question, tools, client=None, model=None, history=None, verbose=Fa
         client = anthropic.Anthropic()
     model = model or os.environ.get("AGENT_MODEL", DEFAULT_MODEL)
     system = system_prompt(tools)
-    messages = list(history or []) + [{"role": "user", "content": question}]
+    messages = history if history is not None else []      # the caller's list grows, so a chat keeps its memory
+    messages.append({"role": "user", "content": question})
     steps = []
 
     for _ in range(MAX_TURNS):
@@ -108,11 +119,12 @@ def main():
         answer, _ = run_agent(" ".join(sys.argv[1:]), tools, verbose=True)
         print("\n" + answer)
         return
+    history = []                                            # remembers the conversation
     while True:                                             # interactive
         q = input("Question (blank to quit): ").strip()
         if not q:
             break
-        answer, _ = run_agent(q, tools, verbose=True)
+        answer, _ = run_agent(q, tools, history=history, verbose=True)
         print("\n" + answer + "\n")
 
 

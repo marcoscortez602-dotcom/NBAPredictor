@@ -58,7 +58,7 @@ TOOL_SCHEMAS = [
                       "required": ["name"]}},
     {"name": "get_player_form",
      "description": "A player's recent scoring and minutes before a date: season average, last 5 and last 10 "
-                    "game averages, career average and his last five games. Use it to describe how a player "
+                    "game averages, his average since our data starts (2021-22, not his full career) and his last five games. Use it to describe how a player "
                     "has been playing.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
@@ -66,7 +66,8 @@ TOOL_SCHEMAS = [
                       "required": ["player_id", "date"]}},
     {"name": "get_matchup_info",
      "description": "How a player's history against the opponent's expected rotation compares with his usual "
-                    "scoring (P-Delta). Positive v1 means he has scored more than usual against those defenders. "
+                    "scoring (P-Delta). Report pdelta_v1_percent_of_baseline (positive = scored more than his own average "
+                    "against those defenders); never convert it into points. "
                     "'coverage' is the share of the opponent's rotation he has faced; low coverage means the "
                     "signal is weak. In our tests P-Delta adds only a very small improvement to predictions.",
      "input_schema": {"type": "object",
@@ -160,7 +161,8 @@ class AgentTools:
             "points_season_avg": round(float(season["BoxPTS"].mean()), 1) if len(season) else None,
             "points_last5": round(float(last5["BoxPTS"].mean()), 1),
             "points_last10": round(float(hist.tail(10)["BoxPTS"].mean()), 1),
-            "points_career_avg": round(float(hist["BoxPTS"].mean()), 1),
+            "points_avg_since_data_start": round(float(hist["BoxPTS"].mean()), 1),
+            "data_starts": str(self.fb.logs["Season"].min()),
             "minutes_last10": round(float(hist.tail(10)["Min"].mean()), 1),
             "last_five_games": [{"date": str(r.GameDate.date()), "matchup": r.Matchup,
                                  "minutes": float(r.Min), "points": int(r.BoxPTS)}
@@ -169,14 +171,23 @@ class AgentTools:
 
     def _get_matchup_info(self, player_id, opponent, date):
         row = self.fb.build_row(player_id, self._team(opponent), date, True).iloc[0]
+        when = pd.Timestamp(date).normalize()
+        mine = self.fb.matchups[(self.fb.matchups["PlayerID"] == player_id) & (self.fb.matchups["GameDate"] < when)]
+        baseline = float(mine["AdjPts"].sum() / mine["Minutes"].sum()) if len(mine) and mine["Minutes"].sum() > 0 else None
+        v1 = float(row["PDelta_v1"])
+        pct = round(100 * v1 / baseline, 1) if baseline else None
         return {
-            "opponent": self.fb.abbr[int(row["OppTeamID"])], "date": str(pd.Timestamp(date).date()),
-            "pdelta_v1": round(float(row["PDelta_v1"]), 3),
+            "opponent": self.fb.abbr[int(row["OppTeamID"])], "date": str(when.date()),
+            "pdelta_v1": round(v1, 3),
+            "pdelta_v1_percent_of_baseline": pct,
             "pdelta_v2": round(float(row["PDelta_v2"]), 3),
             "coverage": round(float(row["coverage"]), 2),
-            "note": "P-Delta is points per minute above (positive) or below (negative) his usual rate, "
-                    "averaged over the opponent's expected rotation. Values near 0 or low coverage mean "
-                    "little matchup information.",
+            "note": "P-Delta compares how this player has scored against the opponent's expected rotation with "
+                    "his own overall scoring rate in tracked matchups. Use pdelta_v1_percent_of_baseline: "
+                    "positive means he has scored that much more than his own average against those defenders, "
+                    "negative means less. The units are tracked-matchup minutes, not game minutes, so do NOT "
+                    "multiply it by minutes played or add it to the prediction. Values near 0 or low coverage "
+                    "mean little matchup information.",
         }
 
     def _predict_points(self, player_id, opponent, date, is_home):
