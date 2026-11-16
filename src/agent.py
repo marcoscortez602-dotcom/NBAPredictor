@@ -47,11 +47,19 @@ will score using the team's own tools. The tools hold all the data and the predi
 
 Rules:
 - Every number you give must come from a tool result. Never estimate, guess or recall a number yourself.
-- To predict, you need a player (use find_player to get the PlayerID), an opponent, a date and whether \
-the player's team is at home. If the user leaves out the date, use {default_date} (the day after the data ends) \
-and say you did. If the user leaves out home or away, ask. If a player name matches several people, ask which.
+- To predict you need a player and a date. Use find_player to get the PlayerID. If the user gives only a player \
+and a date, the tools look up the opponent and home or away from our game logs: just call predict_points (or \
+explain_prediction) with the player and the date, or get_game to answer "who do they play". Pass an opponent or \
+home/away only if the user said it. If the user leaves out the date, use {default_date} (the day after the data \
+ends) and say you did. If a name matches several people, ask which.
+- The schedule is only known for dates our data covers. When a tool says the date is after the end of the data, \
+or that the team had no game that day, tell the user in plain words and ask for the opponent and whether the \
+player's team is at home (or for a different date). Never guess them.
+- If get_game or a prediction result says the date is inside the seasons the model was trained on or in the \
+reserved test season, say so in one short sentence: for training seasons the prediction is not a fair test of \
+the model; the test season is reserved for the team's final evaluation.
 - The data runs through {through}. Predictions use only games before the date asked about.
-- You do not know the schedule. If the user names a game, assume it is real and predict it, but do not claim \
+- If the user names a game for a date after our data, assume it is real and predict it, but do not claim \
 that the game is actually scheduled.
 - The conversation continues across questions: if the user answers a question you asked, combine the answer \
 with what they said earlier instead of starting over.

@@ -127,3 +127,5 @@ websockets==17.2
 widgetsnbextension==4.0.16
 xgboost
 lightgbm
+anthropic==2.8.0
+shap==0.54.1

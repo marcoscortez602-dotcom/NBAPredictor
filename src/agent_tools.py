@@ -5,6 +5,7 @@ every number it reports comes from one of these results.
 
 Tools:
     find_player        player name -> PlayerID (needed by the other tools)
+    get_game           who a player's team played on a date, and home or away (from our game logs)
     get_player_form    recent scoring and minutes before a date
     get_matchup_info   P-Delta and coverage for a player against an opponent
     predict_points     the final blend's prediction for one game, with an 80% range
@@ -68,6 +69,15 @@ TOOL_SCHEMAS = [
                       "properties": {"player_id": {"type": "integer"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD; only earlier games are used"}},
                       "required": ["player_id", "date"]}},
+    {"name": "get_game",
+     "description": "Look up who a player's team played on a date and whether it was a home or away game, from "
+                    "our game logs. Works for any date up to the end of our data. For later dates it cannot know the "
+                    "schedule: then ask the user for the opponent and home or away. Also says if the date is in "
+                    "data the model was trained on.",
+     "input_schema": {"type": "object",
+                      "properties": {"player_id": {"type": "integer"},
+                                     "date": {"type": "string", "description": "YYYY-MM-DD"}},
+                      "required": ["player_id", "date"]}},
     {"name": "get_matchup_info",
      "description": "How a player's history against the opponent's expected rotation compares with his usual "
                     "scoring (P-Delta). Report pdelta_v1_percent_of_baseline (positive = scored more than his own average "
@@ -76,9 +86,9 @@ TOOL_SCHEMAS = [
                     "signal is weak. In our tests P-Delta adds only a very small improvement to predictions.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
-                                     "opponent": {"type": "string", "description": "Team abbreviation or name, e.g. DEN or Nuggets"},
+                                     "opponent": {"type": "string", "description": "Team abbreviation or name, e.g. DEN or Nuggets; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"}},
-                      "required": ["player_id", "opponent", "date"]}},
+                      "required": ["player_id", "date"]}},
     {"name": "predict_points",
      "description": "Predict how many points a player will score in one game, using the team's final model "
                     "(an average of three models). Returns the prediction, an 80% range (range_low to range_high), "
@@ -86,23 +96,23 @@ TOOL_SCHEMAS = [
                     "error is about 5 points.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
-                                     "opponent": {"type": "string", "description": "Team abbreviation or name"},
+                                     "opponent": {"type": "string", "description": "Team abbreviation or name; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"},
-                                     "is_home": {"type": "boolean", "description": "true if the player's team is at home"}},
-                      "required": ["player_id", "opponent", "date", "is_home"]}},
+                                     "is_home": {"type": "boolean", "description": "true if the player's team is at home; leave out to look it up from the date"}},
+                      "required": ["player_id", "date"]}},
     {"name": "explain_prediction",
      "description": "Explain why the model predicted what it did: how many points each theme (recent scoring, "
                     "minutes, matchup, home or away, rest) added to or took from the average player-game, plus the "
                     "individual inputs with the biggest effect. Use it for 'why' questions.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
-                                     "opponent": {"type": "string", "description": "Team abbreviation or name"},
+                                     "opponent": {"type": "string", "description": "Team abbreviation or name; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"},
-                                     "is_home": {"type": "boolean"}},
-                      "required": ["player_id", "opponent", "date", "is_home"]}},
+                                     "is_home": {"type": "boolean", "description": "leave out to look it up from the date"}},
+                      "required": ["player_id", "date"]}},
     {"name": "compare_players",
      "description": "Predict points for several players on the same date and rank them, for questions like "
-                    "'who should I start?'. Each entry needs the player, the opponent and home/away.",
+                    "'who should I start?'. Opponent and home/away are looked up from the date when left out.",
      "input_schema": {"type": "object",
                       "properties": {"date": {"type": "string", "description": "YYYY-MM-DD"},
                                      "players": {"type": "array",
@@ -110,7 +120,7 @@ TOOL_SCHEMAS = [
                                                            "properties": {"player_id": {"type": "integer"},
                                                                           "opponent": {"type": "string"},
                                                                           "is_home": {"type": "boolean"}},
-                                                           "required": ["player_id", "opponent", "is_home"]}}},
+                                                           "required": ["player_id"]}}},
                       "required": ["date", "players"]}},
 ]
 
@@ -156,7 +166,31 @@ class AgentTools:
         except CannotPredict:
             raise CannotPredict(f"I do not recognise the team '{text}'. Use a team name such as Nuggets, or an abbreviation such as DEN.")
 
+    def _resolve(self, player_id, opponent, date, is_home):
+        """Fill in a missing opponent or home/away from our game logs. If the user gave
+        an opponent that disagrees with the logs, say so instead of guessing."""
+        if opponent is not None and is_home is not None:
+            return opponent, bool(is_home)
+        game = self.fb.game_on(player_id, date)
+        if not game["found"]:
+            why = {"after_data": f"The date is after the end of our data ({self.data_through}), so I cannot look up "
+                                 f"the schedule. Ask the user who the opponent is and whether the player's team is at home.",
+                   "no_game": f"Our data shows no game for {game.get('team')} on that date"
+                              + (f" (their next game in the data is {game['next_game_in_data']})."
+                                 if game.get("next_game_in_data") else "."),
+                   "unknown_player": "No games found for this player."}[game["reason"]]
+            raise CannotPredict(why)
+        if opponent is not None and self._team(opponent) != self.fb.find_team(game["opponent"]):
+            raise CannotPredict(f"Our data shows {game['team']} played {game['opponent']} that day, not {opponent}.")
+        return game["opponent"] if opponent is None else opponent, game["is_home"] if is_home is None else bool(is_home)
+
     # ------------------------------------------------------------ tools
+    def _get_game(self, player_id, date):
+        game = self.fb.game_on(player_id, date)
+        if not game["found"]:
+            self._resolve(player_id, None, date, None)       # raises with the right message
+        return game
+
     def _find_player(self, name):
         found = self.fb.find_player(name)
         if found.empty:
@@ -186,7 +220,8 @@ class AgentTools:
                                 for r in last5.itertuples()],
         }
 
-    def _get_matchup_info(self, player_id, opponent, date):
+    def _get_matchup_info(self, player_id, date, opponent=None):
+        opponent, _ = self._resolve(player_id, opponent, date, None) if opponent is None else (opponent, None)
         row = self.fb.build_row(player_id, self._team(opponent), date, True).iloc[0]
         when = pd.Timestamp(date).normalize()
         mine = self.fb.matchups[(self.fb.matchups["PlayerID"] == player_id) & (self.fb.matchups["GameDate"] < when)]
@@ -207,9 +242,13 @@ class AgentTools:
                     "mean little matchup information.",
         }
 
-    def _predict_points(self, player_id, opponent, date, is_home):
+    def _predict_points(self, player_id, date, opponent=None, is_home=None):
+        opponent, is_home = self._resolve(player_id, opponent, date, is_home)
         out = predict_game(self.fb, player_id, self._team(opponent), date, is_home, blend=self.blend)
         out["typical_error_points"] = TYPICAL_ERROR_POINTS
+        period = self.fb.period_of(date)
+        if period:
+            out["date_note"] = f"About this date: it is {period}."
         if self.ranges is not None:
             row = self.fb.build_row(player_id, self._team(opponent), date, is_home)
             low, high = self.ranges.predict_range(row, point=[out["predicted_points"]])
@@ -222,7 +261,8 @@ class AgentTools:
                 f"One game in five lands outside, so a single result can still surprise.")
         return out
 
-    def _explain_prediction(self, player_id, opponent, date, is_home):
+    def _explain_prediction(self, player_id, date, opponent=None, is_home=None):
+        opponent, is_home = self._resolve(player_id, opponent, date, is_home)
         if self._explainer is None:
             from explain import BlendExplainer
             self._explainer = BlendExplainer(self.blend)
@@ -242,7 +282,7 @@ class AgentTools:
             return {"error": "Give at least two players to compare."}
         results = []
         for p in players:
-            r = self._predict_points(p["player_id"], p["opponent"], date, p["is_home"])
+            r = self._predict_points(p["player_id"], date, p.get("opponent"), p.get("is_home"))
             results.append(r)
         ranked = sorted(results, key=lambda r: -r["predicted_points"])
         gap = round(ranked[0]["predicted_points"] - ranked[1]["predicted_points"], 1)

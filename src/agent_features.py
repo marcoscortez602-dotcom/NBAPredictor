@@ -33,7 +33,7 @@ from build_adjusted_points import (add_adjusted_points, load_matchups_multi,
 from build_features import available_matchup_seasons, pdelta_features, ratio_cutoff
 from build_rotation import build_rotation
 from build_spine import add_form_features, available_seasons
-from config import MIN_MPG
+from config import MIN_MPG, TEST_SEASONS, TRAIN_SEASONS, VAL_SEASONS
 from modeling_common import FEATURE_SETS
 from pair_history import add_minutes
 from pdelta import fit_exposure_ratios
@@ -98,6 +98,46 @@ class FeatureBuilder:
             if a.upper() == text:
                 return int(tid)
         raise CannotPredict(f"I do not recognise the team '{team}'. Use a three-letter abbreviation such as DEN.")
+
+    def period_of(self, date):
+        """A sentence about how the date relates to the modeling seasons, or None for
+        dates after the end of our data."""
+        date = pd.Timestamp(date).normalize()
+        if date > self.last_date:
+            return None
+        label = season_label(date)
+        if label in TEST_SEASONS:
+            return "in the test season (2025-26), reserved for the team's one-time final evaluation"
+        if label in TRAIN_SEASONS + VAL_SEASONS:
+            return "in a season the final model was trained on, so a prediction for it is not a fair test"
+        return "outside the seasons used for modeling"
+
+    def game_on(self, player_id, date):
+        """Who this player's team played on a date, and whether it was home or away,
+        read from our game logs (so it only works for dates the data covers).
+        Returns a dict with found=True and team / opponent / is_home, or found=False
+        and a reason. Never returns the points scored."""
+        date = pd.Timestamp(date).normalize()
+        if date > self.last_date:
+            return {"found": False, "reason": "after_data", "data_through": str(self.last_date.date())}
+        mine = self.logs[self.logs["PlayerID"] == player_id].sort_values("GameDate")
+        if mine.empty:
+            return {"found": False, "reason": "unknown_player"}
+        rows = mine[mine["GameDate"] == date]
+        if rows.empty:                                  # he may have sat out: use his team's game that night
+            before = mine[mine["GameDate"] < date]
+            team = int((before if len(before) else mine).iloc[-1 if len(before) else 0]["TeamID"])
+            rows = self.logs[(self.logs["TeamID"] == team) & (self.logs["GameDate"] == date)]
+            if rows.empty:
+                later = self.logs[(self.logs["TeamID"] == team) & (self.logs["GameDate"] > date)]["GameDate"]
+                return {"found": False, "reason": "no_game", "team": self.abbr.get(team, str(team)),
+                        "next_game_in_data": str(later.min().date()) if len(later) else None}
+        r = rows.iloc[0]
+        text = r["Matchup"]
+        label = season_label(date)
+        period = self.period_of(date)
+        return {"found": True, "date": str(date.date()), "team": self.abbr.get(int(r["TeamID"]), text.split()[0]),
+                "opponent": text.split()[-1], "is_home": " vs. " in text, "season": label, "period": period}
 
     # ------------------------------------------------------------ the row
     def build_row(self, player_id, opponent, date, is_home):
