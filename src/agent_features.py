@@ -23,6 +23,7 @@ Reads:   data/raw/player_game_logs_<season>.csv and matchups_<season>.csv
 Writes:  nothing
 """
 import re
+import unicodedata
 
 import numpy as np
 import pandas as pd
@@ -36,6 +37,11 @@ from config import MIN_MPG
 from modeling_common import FEATURE_SETS
 from pair_history import add_minutes
 from pdelta import fit_exposure_ratios
+
+def plain(text):
+    """Lower case with accents removed, so 'Jokic' finds 'Jokić'."""
+    return unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode().lower()
+
 
 MIN_GAMES = 10                        # same rule as usable_rows
 ALL_COLUMNS = FEATURE_SETS["+both +exposure"]    # every column the blend reads
@@ -66,11 +72,12 @@ class FeatureBuilder:
         self.abbr = (self.logs.assign(A=self.logs["Matchup"].str.split().str[0])
                      .groupby("TeamID")["A"].agg(lambda s: s.mode().iloc[0]).to_dict())
         self.last_date = self.logs["GameDate"].max()
+        self._plain_names = self.logs["PlayerName"].map(plain)      # searched by find_player
 
     # ------------------------------------------------------------ lookups
     def find_player(self, text, limit=10):
         """Players whose name contains the text, most games first."""
-        hit = self.logs[self.logs["PlayerName"].str.contains(re.escape(text), case=False, na=False)]
+        hit = self.logs[self._plain_names.str.contains(re.escape(plain(text)), na=False)]
         if hit.empty:
             return pd.DataFrame(columns=["PlayerID", "PlayerName", "Team", "Games", "LastGame"])
         last = hit.sort_values("GameDate").groupby("PlayerID").tail(1)
