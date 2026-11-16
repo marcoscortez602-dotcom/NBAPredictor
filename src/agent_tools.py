@@ -7,22 +7,26 @@ Tools:
     find_player        player name -> PlayerID (needed by the other tools)
     get_player_form    recent scoring and minutes before a date
     get_matchup_info   P-Delta and coverage for a player against an opponent
-    predict_points     the final blend's prediction for one game
+    predict_points     the final blend's prediction for one game, with an 80% range
     compare_players    predictions for several players side by side
 
 Errors are returned as {"error": "..."} instead of raised, so the agent can read
 them and recover (for example by asking the user which player they meant).
 
-Uncertainty ranges and SHAP explanations are not tools yet; they will be added
-here with the same pattern. Until then predict_points reports the model's typical
-error on validation (about 5 points) as a rough guide.
+    explain_prediction why the model predicted that number (SHAP, in points)
 
-Reads:   data through agent_features.FeatureBuilder, models/ensemble_blend_final.joblib
+predict_points also returns an 80% range when models/range_model_final.joblib exists
+(made by `python src/prediction_ranges.py fit`); without it, it falls back to the
+model's typical error on validation (about 5 points).
+
+Reads:   data through agent_features.FeatureBuilder, models/ensemble_blend_final.joblib,
+         models/range_model_final.joblib (optional)
 Writes:  nothing
 """
 import numpy as np
 import pandas as pd
 
+from prediction_ranges import load_range_model
 from agent_features import CannotPredict, FeatureBuilder, predict_game, season_label
 
 # Validation MAE of the blend (2024-25). A rough guide to "how far off", not a range.
@@ -77,13 +81,24 @@ TOOL_SCHEMAS = [
                       "required": ["player_id", "opponent", "date"]}},
     {"name": "predict_points",
      "description": "Predict how many points a player will score in one game, using the team's final model "
-                    "(an average of three models). Returns the prediction, each model's prediction and the "
-                    "inputs it used. The model's typical error is about 5 points.",
+                    "(an average of three models). Returns the prediction, an 80% range (range_low to range_high), "
+                    "each model's prediction and the inputs it used. If there is no range, the model's typical "
+                    "error is about 5 points.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
                                      "opponent": {"type": "string", "description": "Team abbreviation or name"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"},
                                      "is_home": {"type": "boolean", "description": "true if the player's team is at home"}},
+                      "required": ["player_id", "opponent", "date", "is_home"]}},
+    {"name": "explain_prediction",
+     "description": "Explain why the model predicted what it did: how many points each theme (recent scoring, "
+                    "minutes, matchup, home or away, rest) added to or took from the average player-game, plus the "
+                    "individual inputs with the biggest effect. Use it for 'why' questions.",
+     "input_schema": {"type": "object",
+                      "properties": {"player_id": {"type": "integer"},
+                                     "opponent": {"type": "string", "description": "Team abbreviation or name"},
+                                     "date": {"type": "string", "description": "YYYY-MM-DD"},
+                                     "is_home": {"type": "boolean"}},
                       "required": ["player_id", "opponent", "date", "is_home"]}},
     {"name": "compare_players",
      "description": "Predict points for several players on the same date and rank them, for questions like "
@@ -107,6 +122,8 @@ class AgentTools:
             from final_eval import load_final
             blend, _ = load_final()
         self.blend = blend
+        self.ranges, self.range_meta = load_range_model()    # None until the range model is fit
+        self._explainer = None
         self.schemas = TOOL_SCHEMAS
 
     @property
@@ -193,6 +210,31 @@ class AgentTools:
     def _predict_points(self, player_id, opponent, date, is_home):
         out = predict_game(self.fb, player_id, self._team(opponent), date, is_home, blend=self.blend)
         out["typical_error_points"] = TYPICAL_ERROR_POINTS
+        if self.ranges is not None:
+            row = self.fb.build_row(player_id, self._team(opponent), date, is_home)
+            low, high = self.ranges.predict_range(row, point=[out["predicted_points"]])
+            out["range_low"] = int(np.floor(low[0]))
+            out["range_high"] = int(np.ceil(high[0]))
+            out["range_level"] = "80%"
+            out["range_note"] = (
+                f"About 8 in 10 games like this should land between range_low and range_high. In our "
+                f"validation check, {self.range_meta['validation_check_coverage']:.0%} of actual games did. "
+                f"One game in five lands outside, so a single result can still surprise.")
+        return out
+
+    def _explain_prediction(self, player_id, opponent, date, is_home):
+        if self._explainer is None:
+            from explain import BlendExplainer
+            self._explainer = BlendExplainer(self.blend)
+        row = self.fb.build_row(player_id, self._team(opponent), date, is_home)
+        name = self.fb.logs.loc[self.fb.logs["PlayerID"] == player_id, "PlayerName"].iloc[-1]
+        out = self._explainer.explain(row)
+        out.update({"player": name, "opponent": self.fb.abbr[int(row.iloc[0]["OppTeamID"])],
+                    "date": str(pd.Timestamp(date).date()),
+                    "note": "base_points is the average prediction over all training games. Each group's points "
+                            "are how far that theme moved this prediction above (+) or below (-) that average; "
+                            "base_points plus all groups equals the prediction. Explains the model, not "
+                            "what causes scoring. P-Delta is one small piece of the matchup group."})
         return out
 
     def _compare_players(self, date, players):
@@ -207,7 +249,9 @@ class AgentTools:
         return {
             "date": str(pd.Timestamp(date).date()),
             "ranking": [{"player": r["player"], "opponent": r["opponent"], "home": r["home"],
-                         "predicted_points": r["predicted_points"]} for r in ranked],
+                         "predicted_points": r["predicted_points"],
+                         **({"range_low": r["range_low"], "range_high": r["range_high"]} if "range_low" in r else {})}
+                        for r in ranked],
             "gap_between_top_two": gap,
             "typical_error_points": TYPICAL_ERROR_POINTS,
             "note": ("The gap is smaller than the model's typical error, so this is close to a toss-up."
