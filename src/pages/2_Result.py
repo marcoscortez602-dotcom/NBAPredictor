@@ -7,7 +7,7 @@ whether the differences are real (paired bootstrap) and what the numbers do not 
 
 The numbers are typed in below from the team's validation results (the blend
 fit on the training seasons only). If the experiments are re-run, update them.
-The 2025-26 test result is filled in once, after the one-time test run.
+The 2025-26 test results are the one-time scores of the final models.
 
 Reads:  nothing
 Writes: nothing
@@ -33,7 +33,14 @@ BOOTSTRAP = pd.DataFrame([
     ("Blend vs season average",     0.1103, "0.0809 to 0.1411",  "Blend clearly better"),
 ], columns=["Comparison", "MAE gain (points)", "95% interval", "Result"])
 
-TEST_RESULT = None      # after the one-time test run: {"blend_mae": .., "baseline_mae": .., "gain": .., "low": .., "high": ..}
+# ---- 2025-26 test season, scored once per stat (final models refit on 2021-22 to 2024-25) ----------
+# range_coverage for points is filled in after `python src/prediction_ranges.py test-coverage`.
+TEST = pd.DataFrame([
+    ("Points",   5.0746, 4.9552, 0.1194, "0.0901 to 0.1494", 0.4191, 0.4547, None),
+    ("Rebounds", 2.0102, 1.9689, 0.0413, "0.0312 to 0.0527", 0.3775, 0.4086, 0.804),
+    ("Assists",  1.4935, 1.4638, 0.0297, "0.0219 to 0.0379", 0.4316, 0.4651, 0.822),
+], columns=["Stat", "Season average MAE", "Blend MAE", "Gain", "95% interval of the gain",
+            "Season average R2", "Blend R2", "80% range coverage"])
 
 st.title("Results")
 st.write("We predict a player's points in a game using only what was known before tip-off. "
@@ -67,15 +74,25 @@ st.markdown("""
 """)
 
 st.subheader("Test season (2025-26)")
-if TEST_RESULT is None:
-    st.info("Not scored yet. The test season is scored exactly once, at the end, with the final model "
-            "refit on 2021-22 to 2024-25. Nothing above was tuned on it.")
-else:
-    t1, t2, t3 = st.columns(3)
-    t1.metric("Baseline MAE", f"{TEST_RESULT['baseline_mae']:.3f}")
-    t2.metric("Final blend MAE", f"{TEST_RESULT['blend_mae']:.3f}",
-              delta=f"-{TEST_RESULT['gain']:.3f}", delta_color="inverse")
-    t3.metric("95% interval of the gain", f"{TEST_RESULT['low']:.3f} to {TEST_RESULT['high']:.3f}")
+st.write("The season we held back until the end. Each final model was scored exactly once, after being refit on "
+         "2021-22 to 2024-25. Nothing was tuned on it.")
+pts = TEST.iloc[0]
+t1, t2, t3 = st.columns(3)
+t1.metric("Points: season-average MAE", f"{pts['Season average MAE']:.3f}")
+t2.metric("Points: final blend MAE", f"{pts['Blend MAE']:.3f}", delta=f"-{pts['Gain']:.3f}", delta_color="inverse")
+t3.metric("95% interval of the gain", pts["95% interval of the gain"])
+shown = TEST.copy()
+shown["80% range coverage"] = shown["80% range coverage"].map(lambda v: "-" if pd.isna(v) else f"{v:.1%}")
+st.dataframe(shown.style.format({"Season average MAE": "{:.4f}", "Blend MAE": "{:.4f}", "Gain": "{:.4f}",
+                                 "Season average R2": "{:.4f}", "Blend R2": "{:.4f}"}), hide_index=True)
+st.markdown("""
+- All three stats beat the season-average baseline clearly (every interval excludes 0), by about 2%.
+- The test gains are close to what validation showed, so the validation result was not a fluke.
+- R2 is lower than on validation for the baseline too, so the 2025-26 season was a little harder to explain,
+  not a weaker model.
+- Rebounds use the player's own history only. Assists also use how many assists the opponent's games
+  produced and allowed. Points also use the matchup measure P-Delta.
+""")
 
 with st.expander("What these numbers do not tell us"):
     st.markdown("""

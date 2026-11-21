@@ -17,6 +17,7 @@ and counts how often the 2024-25 validation games land inside their ranges.
 Commands:
     python src/prediction_ranges.py check    # coverage on the validation season; saves nothing
     python src/prediction_ranges.py fit      # fits the final range model; saves models/range_model_final.joblib
+    python src/prediction_ranges.py test-coverage   # AFTER the points test run: how the ranges did on 2025-26; saves nothing
 
 In code:
     from prediction_ranges import load_range_model
@@ -188,6 +189,34 @@ def fit_final(path=RANGE_MODEL_PATH):
     return rm, meta
 
 
+def test_coverage():
+    """How the points ranges did on the test season. Only allowed after the one-time points
+    test has been run (its lock file exists): it adds no new model choices, it just checks the
+    already-final ranges against the same test rows and the same final blend. Saves nothing."""
+    from final_eval import LOCK_PATH, load_final, load_test_table
+    if not Path(LOCK_PATH).exists():
+        sys.exit("Run the points test first (python src/final_eval.py test --confirm). "
+                 "This check is only for after the one-time test.")
+    rm, meta = load_range_model()
+    if rm is None:
+        sys.exit("No range model. Run: python src/prediction_ranges.py fit")
+    blend, _ = load_final()
+    test = load_test_table()
+    pred = blend.predict(test)
+    low, high = rm.predict_range(test, point=pred)
+    y = test[TARGET].to_numpy()
+    inside = (y >= low) & (y <= high)
+    width = high - low
+    bands = pd.cut(test["PTS_SeasonAvg"], [-1, 8, 15, 22, 100], labels=["< 8", "8-15", "15-22", "22+"])
+    by_band = (pd.DataFrame({"band": bands.to_numpy(), "inside": inside, "width": width})
+               .groupby("band", observed=True).agg(games=("inside", "size"), coverage=("inside", "mean"),
+                                                   avg_width=("width", "mean")))
+    print(f"Points ranges on the test season: {len(test):,} games")
+    print(f"  target {NOMINAL:.0%}, actual coverage {inside.mean():.1%}, average width {width.mean():.1f} points")
+    print("\n  by the player's season scoring average:")
+    print(by_band.round(3).to_string())
+
+
 def main():
     # Import this file as a module so the saved model refers to prediction_ranges.RangeModel,
     # not __main__.RangeModel (which could not be loaded later).
@@ -197,8 +226,10 @@ def main():
         me.check()
     elif cmd == "fit":
         me.fit_final()
+    elif cmd == "test-coverage":
+        me.test_coverage()
     else:
-        sys.exit("Usage: python src/prediction_ranges.py check | fit")
+        sys.exit("Usage: python src/prediction_ranges.py check | fit | test-coverage")
 
 
 if __name__ == "__main__":
