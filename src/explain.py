@@ -12,7 +12,7 @@ confirms that
     base value + sum of all contributions = the blend's prediction
 
 Output of explain():
-    base_points     the average prediction over the training rows
+    base_value      the average prediction over the training rows
     prediction      the blend's prediction for this game
     groups          contributions added up by theme (recent scoring, minutes, matchup, ...)
     top_features    the individual inputs with the largest effect, with their values
@@ -24,24 +24,43 @@ Writes:  nothing
 import numpy as np
 import pandas as pd
 
-GROUPS = {
-    "scoring history (season, career, last 5 and 10)": ["PTS_SeasonAvg", "PTS_CareerAvg", "PTS_Last5", "PTS_Last10"],
-    "minutes and role": ["Min_SeasonAvg", "Min_Last5", "Min_Last10"],
-    "home or away": ["IsHome"],
-    "rest": ["RestDays"],
-    "experience": ["GamesBefore"],
-    "matchup (P-Delta)": ["PDelta_v1", "PDelta_v2", "coverage", "PairMinWtd"],
-}
+STAT_NAME = {"PTS": ("scoring", "points"), "REB": ("rebounding", "rebounds"), "AST": ("assist", "assists")}
 LABELS = {
-    "PTS_SeasonAvg": "season scoring average", "PTS_CareerAvg": "scoring average since 2021-22",
-    "PTS_Last5": "points, last 5 games", "PTS_Last10": "points, last 10 games",
     "Min_SeasonAvg": "season minutes average", "Min_Last5": "minutes, last 5 games",
     "Min_Last10": "minutes, last 10 games", "IsHome": "home game (1) or away (0)",
     "RestDays": "days of rest", "GamesBefore": "games played before",
     "PDelta_v1": "P-Delta v1", "PDelta_v2": "P-Delta v2",
     "coverage": "share of opponent rotation he has faced", "PairMinWtd": "matchup exposure (minutes)",
 }
-_GROUP_OF = {f: g for g, fs in GROUPS.items() for f in fs}
+_OTHER_GROUPS = {"Min_SeasonAvg": "minutes and role", "Min_Last5": "minutes and role", "Min_Last10": "minutes and role",
+                 "IsHome": "home or away", "RestDays": "rest", "GamesBefore": "experience",
+                 "PDelta_v1": "matchup (P-Delta)", "PDelta_v2": "matchup (P-Delta)",
+                 "coverage": "matchup (P-Delta)", "PairMinWtd": "matchup (P-Delta)"}
+
+
+def group_of(feature):
+    """The theme a feature belongs to, e.g. 'rebounding history (season, career, last 5 and 10)'."""
+    head = feature.split("_")[0]
+    if head in STAT_NAME:                                   # PTS_Last5, REB_SeasonAvg, ...
+        return f"{STAT_NAME[head][0]} history (season, career, last 5 and 10)"
+    if head == "Opp":                                       # Opp_AST_for_L10, ...
+        return f"opponent {STAT_NAME[feature.split('_')[1]][1]} tendencies"
+    return _OTHER_GROUPS.get(feature, "other")
+
+
+def label_of(feature):
+    if feature in LABELS:
+        return LABELS[feature]
+    parts = feature.split("_")
+    if parts[0] in STAT_NAME:
+        unit = STAT_NAME[parts[0]][1]
+        return {"SeasonAvg": f"season {unit} average", "CareerAvg": f"{unit} average since 2021-22",
+                "Last5": f"{unit}, last 5 games", "Last10": f"{unit}, last 10 games"}.get(parts[1], feature)
+    if parts[0] == "Opp":                                   # Opp_AST_for_L10
+        unit = STAT_NAME[parts[1]][1]
+        how = "produced by the opponent" if parts[2] == "for" else "allowed by the opponent"
+        return f"{unit} {how}, last {parts[3][1:]} games"
+    return feature
 
 
 class BlendExplainer:
@@ -54,7 +73,8 @@ class BlendExplainer:
             raise ImportError("The shap package is missing. Run: pip install shap")
         from modeling_common import FEATURE_SETS
         self.blend = blend
-        self.features = {n: FEATURE_SETS[fs] for n, (_, fs) in blend.members.items()}
+        self.features = {n: (blend.member_features(n) if hasattr(blend, "member_features") else FEATURE_SETS[fs])
+                         for n, (_, fs) in blend.members.items()}
         self.kind, self.tree = {}, {}
         for name, model in blend.fitted_.items():
             if hasattr(model, "steps"):                       # scaler + Ridge
@@ -90,14 +110,14 @@ class BlendExplainer:
 
         groups = {}
         for f, v in contrib.items():
-            groups[_GROUP_OF.get(f, "other")] = groups.get(_GROUP_OF.get(f, "other"), 0.0) + v
+            groups[group_of(f)] = groups.get(group_of(f), 0.0) + v
         r = row.iloc[0]
         ranked = sorted(contrib.items(), key=lambda kv: -abs(kv[1]))[:top]
         return {
-            "base_points": round(base, 1),
+            "base_value": round(base, 1),
             "prediction": round(prediction, 1),
             "groups": [{"group": g, "points": round(v, 1)}
                        for g, v in sorted(groups.items(), key=lambda kv: -abs(kv[1]))],
-            "top_features": [{"feature": LABELS.get(f, f), "value": round(float(r[f]), 2),
+            "top_features": [{"feature": label_of(f), "value": round(float(r[f]), 2),
                               "points": round(v, 2)} for f, v in ranked],
         }

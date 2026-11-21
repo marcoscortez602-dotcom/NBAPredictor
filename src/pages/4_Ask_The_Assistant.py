@@ -1,5 +1,5 @@
 """
-Ask page: chat with the Claude assistant about players' points.
+Ask page: chat with the Claude assistant about players' points, rebounds and assists.
 
 The assistant is a Claude tool-calling agent (src/agent.py). It looks players up,
 reads their recent form, checks matchup history (P-Delta), runs the team's final
@@ -22,8 +22,9 @@ from app_shared import get_tools
 MAX_QUESTIONS = 15          # keeps one chat from growing (and costing) without limit
 
 st.title("Ask the Assistant")
-st.caption("Ask in plain English, e.g. \"How many points will Curry score against Denver at home?\", "
-           "\"Why does the model predict that?\" or \"Who should I start, Edwards at DEN or Booker vs LAL?\"")
+st.caption("Ask in plain English about points, rebounds or assists, e.g. \"How many points will Curry score against "
+           "Denver at home?\", \"How many rebounds will Jokic get on 2026-04-13?\", \"Why does the model predict that?\" "
+           "or \"Who should I start, Edwards at DEN or Booker vs LAL?\"")
 
 
 def api_key_available():

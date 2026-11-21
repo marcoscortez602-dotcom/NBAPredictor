@@ -58,13 +58,16 @@ def _quantile_model(alpha):
 class RangeModel:
     """Low and high quantile models plus a correction measured on a held-out season."""
 
-    def fit(self, train, calib):
+    def fit(self, train, calib, features=None, target=None):
         """train: rows the quantile models learn from. calib: later rows they have
-        never seen, used only to measure the correction."""
-        self.low_ = _quantile_model(LOW_Q).fit(train[FEATURES], train[TARGET])
-        self.high_ = _quantile_model(HIGH_Q).fit(train[FEATURES], train[TARGET])
+        never seen, used only to measure the correction. features / target default to
+        the points setup; rebounds and assists pass their own (stat_models.py)."""
+        self.features_ = list(features) if features is not None else list(FEATURES)
+        self.target_ = target or TARGET
+        self.low_ = _quantile_model(LOW_Q).fit(train[self.features_], train[self.target_])
+        self.high_ = _quantile_model(HIGH_Q).fit(train[self.features_], train[self.target_])
         lo, hi = self._raw(calib)
-        y = calib[TARGET].to_numpy()
+        y = calib[self.target_].to_numpy()
         scores = np.maximum(lo - y, y - hi)          # how far outside the raw range each game fell
         n = len(y)
         level = min(1.0, np.ceil((n + 1) * NOMINAL) / n)
@@ -72,8 +75,9 @@ class RangeModel:
         return self
 
     def _raw(self, df):
-        lo = self.low_.predict(df[FEATURES])
-        hi = self.high_.predict(df[FEATURES])
+        cols = getattr(self, "features_", FEATURES)        # older saved models have no features_
+        lo = self.low_.predict(df[cols])
+        hi = self.high_.predict(df[cols])
         return np.minimum(lo, hi), np.maximum(lo, hi)    # guard against crossing quantiles
 
     def predict_range(self, df, point=None, corrected=True):

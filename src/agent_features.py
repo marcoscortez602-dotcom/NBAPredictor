@@ -46,6 +46,7 @@ def plain(text):
 MIN_GAMES = 10                        # same rule as usable_rows
 ALL_COLUMNS = FEATURE_SETS["+both +exposure"]    # every column the blend reads
 PDELTA_COLUMNS = ["PDelta_v1", "PDelta_v2", "coverage", "PairMinWtd"]
+EXTRA_FORM_COLUMNS = [f"{s}_{k}" for s in ("REB", "AST") for k in ("SeasonAvg", "CareerAvg", "Last5", "Last10")]
 
 
 class CannotPredict(ValueError):
@@ -161,6 +162,8 @@ class FeatureBuilder:
         row = frame[frame["GameID"] == "UPCOMING"].iloc[0].copy()
         row["PTS_SeasonAvg"] = row["PTS_CareerAvg"] if pd.isna(row["PTS_SeasonAvg"]) else row["PTS_SeasonAvg"]
         row["Min_SeasonAvg"] = row["Min_CareerAvg"] if pd.isna(row["Min_SeasonAvg"]) else row["Min_SeasonAvg"]
+        for s_ in ("REB", "AST"):                       # rebounds / assists: same fill as for points
+            row[f"{s_}_SeasonAvg"] = row[f"{s_}_CareerAvg"] if pd.isna(row[f"{s_}_SeasonAvg"]) else row[f"{s_}_SeasonAvg"]
         row["RestDays"] = 10.0 if pd.isna(row["RestDays"]) else min(float(row["RestDays"]), 10.0)
         if row["Min_Last10"] < MIN_MPG:
             raise CannotPredict(f"This player averaged {row['Min_Last10']:.1f} minutes over his last 10 games; "
@@ -185,7 +188,8 @@ class FeatureBuilder:
         out = {c: float(row[c]) for c in FEATURE_SETS["form only"] if c != "IsHome"}
         out["IsHome"] = int(bool(is_home))
         out.update({c: float(v) for c, v in pdelta.items()})
-        out = pd.DataFrame([out])[ALL_COLUMNS]
+        out.update({c: float(row[c]) for c in EXTRA_FORM_COLUMNS})
+        out = pd.DataFrame([out])[ALL_COLUMNS + EXTRA_FORM_COLUMNS]
         out["PlayerID"], out["OppTeamID"], out["GameDate"] = player_id, opp, date
         out["HistoryGames"] = len(hist)
         return out

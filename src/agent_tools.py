@@ -6,32 +6,37 @@ every number it reports comes from one of these results.
 Tools:
     find_player        player name -> PlayerID (needed by the other tools)
     get_game           who a player's team played on a date, and home or away (from our game logs)
-    get_player_form    recent scoring and minutes before a date
-    get_matchup_info   P-Delta and coverage for a player against an opponent
-    predict_points     the final blend's prediction for one game, with an 80% range
-    compare_players    predictions for several players side by side
+    get_player_form    recent points, rebounds, assists and minutes before a date
+    get_matchup_info   P-Delta and coverage for a player against an opponent (points)
+    predict_stat       the final blend's prediction of points, rebounds or assists for one game,
+                       with an 80% range
+    explain_prediction why the model predicted that number (SHAP, in the stat's own units)
+    compare_players    predictions for several players side by side, for any one stat
 
 Errors are returned as {"error": "..."} instead of raised, so the agent can read
 them and recover (for example by asking the user which player they meant).
 
-    explain_prediction why the model predicted that number (SHAP, in points)
+Points use models/ensemble_blend_final.joblib and models/range_model_final.joblib
+(optional). Rebounds and assists use models/<stat>_blend_final.joblib and
+models/<stat>_range_final.joblib (made by python src/stat_models.py fit / fit-ranges);
+a stat whose model has not been fit says so instead of guessing. Without a range, the
+result carries the model's typical error on validation instead.
 
-predict_points also returns an 80% range when models/range_model_final.joblib exists
-(made by `python src/prediction_ranges.py fit`); without it, it falls back to the
-model's typical error on validation (about 5 points).
-
-Reads:   data through agent_features.FeatureBuilder, models/ensemble_blend_final.joblib,
-         models/range_model_final.joblib (optional)
+Reads:   data through agent_features.FeatureBuilder and the model files above
 Writes:  nothing
 """
 import numpy as np
 import pandas as pd
 
+from agent_features import CannotPredict, FeatureBuilder, season_label
 from prediction_ranges import load_range_model
-from agent_features import CannotPredict, FeatureBuilder, predict_game, season_label
+from stat_models import build_stat_row, load_stat_model, load_stat_ranges
 
-# Validation MAE of the blend (2024-25). A rough guide to "how far off", not a range.
-TYPICAL_ERROR_POINTS = 5.0
+STATS = ["points", "rebounds", "assists"]
+SHORT = {"points": "PTS", "rebounds": "REB", "assists": "AST"}
+# Validation MAE of the points blend (2024-25). Rebounds and assists read theirs from the model's record.
+TYPICAL_ERROR = {"points": 5.0, "rebounds": 2.0, "assists": 1.5}
+TYPICAL_ERROR_POINTS = TYPICAL_ERROR["points"]       # kept for older code
 
 TEAM_ALIASES = {       # abbreviation -> names a user might type (lowercase, matched exactly)
     "ATL": ["hawks", "atlanta", "atlanta hawks"], "BOS": ["celtics", "boston", "boston celtics"],
@@ -62,9 +67,9 @@ TOOL_SCHEMAS = [
                       "properties": {"name": {"type": "string", "description": "Part of the player's name, e.g. 'Curry'"}},
                       "required": ["name"]}},
     {"name": "get_player_form",
-     "description": "A player's recent scoring and minutes before a date: season average, last 5 and last 10 "
-                    "game averages, his average since our data starts (2021-22, not his full career) and his last five games. Use it to describe how a player "
-                    "has been playing.",
+     "description": "A player's recent numbers before a date: points, rebounds and assists (season average, last 5 "
+                    "and last 10 games), minutes, his points average since our data starts (2021-22, not his full "
+                    "career) and his last five games. Use it to describe how a player has been playing.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD; only earlier games are used"}},
@@ -80,8 +85,8 @@ TOOL_SCHEMAS = [
                       "required": ["player_id", "date"]}},
     {"name": "get_matchup_info",
      "description": "How a player's history against the opponent's expected rotation compares with his usual "
-                    "scoring (P-Delta). Report pdelta_v1_percent_of_baseline (positive = scored more than his own average "
-                    "against those defenders); never convert it into points. "
+                    "scoring (P-Delta, a points measure). Report pdelta_v1_percent_of_baseline (positive = scored more "
+                    "than his own average against those defenders); never convert it into points. "
                     "'coverage' is the share of the opponent's rotation he has faced; low coverage means the "
                     "signal is weak. In our tests P-Delta adds only a very small improvement to predictions.",
      "input_schema": {"type": "object",
@@ -89,32 +94,36 @@ TOOL_SCHEMAS = [
                                      "opponent": {"type": "string", "description": "Team abbreviation or name, e.g. DEN or Nuggets; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"}},
                       "required": ["player_id", "date"]}},
-    {"name": "predict_points",
-     "description": "Predict how many points a player will score in one game, using the team's final model "
-                    "(an average of three models). Returns the prediction, an 80% range (range_low to range_high), "
-                    "each model's prediction and the inputs it used. If there is no range, the model's typical "
-                    "error is about 5 points.",
+    {"name": "predict_stat",
+     "description": "Predict how many points, rebounds or assists a player will have in one game, using the team's "
+                    "final model for that stat (an average of three models). Returns the prediction, an 80% range "
+                    "(range_low to range_high), each model's prediction and the inputs it used. For a full stat line "
+                    "call it once per stat.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
+                                     "stat": {"type": "string", "enum": STATS, "description": "points (default), rebounds or assists"},
                                      "opponent": {"type": "string", "description": "Team abbreviation or name; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"},
                                      "is_home": {"type": "boolean", "description": "true if the player's team is at home; leave out to look it up from the date"}},
                       "required": ["player_id", "date"]}},
     {"name": "explain_prediction",
-     "description": "Explain why the model predicted what it did: how many points each theme (recent scoring, "
-                    "minutes, matchup, home or away, rest) added to or took from the average player-game, plus the "
-                    "individual inputs with the biggest effect. Use it for 'why' questions.",
+     "description": "Explain why the model predicted what it did for one stat: how much each theme (the player's own "
+                    "history, minutes, opponent tendencies or matchup, home or away, rest) added to or took from the "
+                    "average player-game, plus the individual inputs with the biggest effect, in the stat's own units. "
+                    "Use it for 'why' questions.",
      "input_schema": {"type": "object",
                       "properties": {"player_id": {"type": "integer"},
+                                     "stat": {"type": "string", "enum": STATS, "description": "points (default), rebounds or assists"},
                                      "opponent": {"type": "string", "description": "Team abbreviation or name; leave out to look it up from the date"},
                                      "date": {"type": "string", "description": "YYYY-MM-DD"},
                                      "is_home": {"type": "boolean", "description": "leave out to look it up from the date"}},
                       "required": ["player_id", "date"]}},
     {"name": "compare_players",
-     "description": "Predict points for several players on the same date and rank them, for questions like "
-                    "'who should I start?'. Opponent and home/away are looked up from the date when left out.",
+     "description": "Predict one stat (points by default) for several players on the same date and rank them, for "
+                    "questions like 'who should I start?'. Opponent and home/away are looked up from the date when left out.",
      "input_schema": {"type": "object",
                       "properties": {"date": {"type": "string", "description": "YYYY-MM-DD"},
+                                     "stat": {"type": "string", "enum": STATS, "description": "points (default), rebounds or assists"},
                                      "players": {"type": "array",
                                                  "items": {"type": "object",
                                                            "properties": {"player_id": {"type": "integer"},
@@ -132,8 +141,8 @@ class AgentTools:
             from final_eval import load_final
             blend, _ = load_final()
         self.blend = blend
-        self.ranges, self.range_meta = load_range_model()    # None until the range model is fit
-        self._explainer = None
+        self.ranges, self.range_meta = load_range_model()    # points ranges; None until fit
+        self._bundles, self._explainers = {}, {}
         self.schemas = TOOL_SCHEMAS
 
     @property
@@ -206,17 +215,24 @@ class AgentTools:
         season = hist[hist["Season"] == season_label(date)]
         last5 = hist.tail(5)
         name = self.fb.logs.loc[self.fb.logs["PlayerID"] == player_id, "PlayerName"].iloc[-1]
+
+        def avg(frame, col):
+            return round(float(frame[col].mean()), 1) if len(frame) else None
+
         return {
             "player": name, "before": str(date.date()), "games_in_data": int(len(hist)),
             "season_games": int(len(season)),
-            "points_season_avg": round(float(season["BoxPTS"].mean()), 1) if len(season) else None,
-            "points_last5": round(float(last5["BoxPTS"].mean()), 1),
-            "points_last10": round(float(hist.tail(10)["BoxPTS"].mean()), 1),
-            "points_avg_since_data_start": round(float(hist["BoxPTS"].mean()), 1),
+            "points_season_avg": avg(season, "BoxPTS"), "points_last5": avg(last5, "BoxPTS"),
+            "points_last10": avg(hist.tail(10), "BoxPTS"),
+            "points_avg_since_data_start": avg(hist, "BoxPTS"),
+            "rebounds_season_avg": avg(season, "BoxREB"), "rebounds_last5": avg(last5, "BoxREB"),
+            "rebounds_last10": avg(hist.tail(10), "BoxREB"),
+            "assists_season_avg": avg(season, "BoxAST"), "assists_last5": avg(last5, "BoxAST"),
+            "assists_last10": avg(hist.tail(10), "BoxAST"),
             "data_starts": str(self.fb.logs["Season"].min()),
-            "minutes_last10": round(float(hist.tail(10)["Min"].mean()), 1),
-            "last_five_games": [{"date": str(r.GameDate.date()), "matchup": r.Matchup,
-                                 "minutes": float(r.Min), "points": int(r.BoxPTS)}
+            "minutes_last10": avg(hist.tail(10), "Min"),
+            "last_five_games": [{"date": str(r.GameDate.date()), "matchup": r.Matchup, "minutes": float(r.Min),
+                                 "points": int(r.BoxPTS), "rebounds": int(r.BoxREB), "assists": int(r.BoxAST)}
                                 for r in last5.itertuples()],
         }
 
@@ -239,62 +255,112 @@ class AgentTools:
                     "positive means he has scored that much more than his own average against those defenders, "
                     "negative means less. The units are tracked-matchup minutes, not game minutes, so do NOT "
                     "multiply it by minutes played or add it to the prediction. Values near 0 or low coverage "
-                    "mean little matchup information.",
+                    "mean little matchup information. It is a points measure only.",
         }
 
-    def _predict_points(self, player_id, date, opponent=None, is_home=None):
+    # ------------------------------------------------------------ one stat
+    def _stat(self, stat):
+        stat = (stat or "points").strip().lower()
+        if stat not in STATS:
+            raise CannotPredict(f"I can predict points, rebounds or assists, not '{stat}'.")
+        return stat
+
+    def _bundle(self, stat):
+        """The blend, its record and the range model for one stat (loaded once)."""
+        if stat not in self._bundles:
+            if stat == "points":
+                self._bundles[stat] = {"blend": self.blend, "meta": None,
+                                       "ranges": self.ranges, "range_meta": self.range_meta}
+            else:
+                blend, meta = load_stat_model(stat)
+                if blend is None:
+                    raise CannotPredict(f"The {stat} model has not been set up yet on this computer. "
+                                        f"Run: python src/stat_models.py fit {stat}")
+                ranges, range_meta = load_stat_ranges(stat)
+                self._bundles[stat] = {"blend": blend, "meta": meta, "ranges": ranges, "range_meta": range_meta}
+        return self._bundles[stat]
+
+    def _row(self, stat, player_id, opponent_id, date, is_home):
+        if stat == "points":
+            return self.fb.build_row(player_id, opponent_id, date, is_home)
+        return build_stat_row(self.fb, stat, player_id, opponent_id, date, is_home)
+
+    def _typical_error(self, stat, meta):
+        if stat == "points" or meta is None:
+            return TYPICAL_ERROR[stat]
+        return round(float(meta["validation_MAE_train_only"]), 1)
+
+    def _predict_stat(self, player_id, date, stat="points", opponent=None, is_home=None):
+        stat = self._stat(stat)
         opponent, is_home = self._resolve(player_id, opponent, date, is_home)
-        out = predict_game(self.fb, player_id, self._team(opponent), date, is_home, blend=self.blend)
-        out["typical_error_points"] = TYPICAL_ERROR_POINTS
+        b = self._bundle(stat)
+        row = self._row(stat, player_id, self._team(opponent), date, is_home)
+        members = b["blend"].predict_members(row)
+        pred = round(float(b["blend"].predict(row)[0]), 1)
+        r = row.iloc[0]
+        s = SHORT[stat]
+        shown = [f"{s}_SeasonAvg", f"{s}_Last10", f"{s}_Last5", f"{s}_CareerAvg", "Min_Last10", "RestDays"]
+        shown += (["PDelta_v1", "coverage"] if stat == "points" else
+                  [c for c in b["blend"].columns if c.startswith("Opp_")])
+        out = {
+            "stat": stat, "player": self.fb.logs.loc[self.fb.logs["PlayerID"] == player_id, "PlayerName"].iloc[-1],
+            "player_id": int(player_id), "opponent": self.fb.abbr[int(r["OppTeamID"])],
+            "date": str(pd.Timestamp(date).date()), "home": bool(r["IsHome"]),
+            "predicted": pred,
+            "model_predictions": {k: round(float(v), 1) for k, v in members.iloc[0].items()},
+            "features": {k: round(float(r[k]), 2) for k in shown},
+            "earlier_games_used": int(r["HistoryGames"]), "data_through": self.data_through,
+            "typical_error": self._typical_error(stat, b["meta"]),
+        }
         period = self.fb.period_of(date)
         if period:
             out["date_note"] = f"About this date: it is {period}."
-        if self.ranges is not None:
-            row = self.fb.build_row(player_id, self._team(opponent), date, is_home)
-            low, high = self.ranges.predict_range(row, point=[out["predicted_points"]])
+        if b["ranges"] is not None:
+            low, high = b["ranges"].predict_range(row, point=[pred])
             out["range_low"] = int(np.floor(low[0]))
             out["range_high"] = int(np.ceil(high[0]))
             out["range_level"] = "80%"
             out["range_note"] = (
                 f"About 8 in 10 games like this should land between range_low and range_high. In our "
-                f"validation check, {self.range_meta['validation_check_coverage']:.0%} of actual games did. "
+                f"validation check, {b['range_meta']['validation_check_coverage']:.0%} of actual games did. "
                 f"One game in five lands outside, so a single result can still surprise.")
         return out
 
-    def _explain_prediction(self, player_id, date, opponent=None, is_home=None):
+    def _explain_prediction(self, player_id, date, stat="points", opponent=None, is_home=None):
+        stat = self._stat(stat)
         opponent, is_home = self._resolve(player_id, opponent, date, is_home)
-        if self._explainer is None:
+        b = self._bundle(stat)
+        if stat not in self._explainers:
             from explain import BlendExplainer
-            self._explainer = BlendExplainer(self.blend)
-        row = self.fb.build_row(player_id, self._team(opponent), date, is_home)
+            self._explainers[stat] = BlendExplainer(b["blend"])
+        row = self._row(stat, player_id, self._team(opponent), date, is_home)
         name = self.fb.logs.loc[self.fb.logs["PlayerID"] == player_id, "PlayerName"].iloc[-1]
-        out = self._explainer.explain(row)
-        out.update({"player": name, "opponent": self.fb.abbr[int(row.iloc[0]["OppTeamID"])],
+        out = self._explainers[stat].explain(row)
+        out.update({"stat": stat, "player": name, "opponent": self.fb.abbr[int(row.iloc[0]["OppTeamID"])],
                     "date": str(pd.Timestamp(date).date()),
-                    "note": "base_points is the average prediction over all training games. Each group's points "
-                            "are how far that theme moved this prediction above (+) or below (-) that average; "
-                            "base_points plus all groups equals the prediction. Explains the model, not "
-                            "what causes scoring. P-Delta is one small piece of the matchup group."})
+                    "note": f"base_value is the average prediction of {stat} over all training games. Each group's "
+                            f"points are how far that theme moved this prediction above (+) or below (-) that average, "
+                            f"in {stat}; base_value plus all groups equals the prediction. Explains the model, not what "
+                            f"causes {stat}. P-Delta (points only) is one small piece of the matchup group."})
         return out
 
-    def _compare_players(self, date, players):
+    def _compare_players(self, date, players, stat="points"):
+        stat = self._stat(stat)
         if not players or len(players) < 2:
             return {"error": "Give at least two players to compare."}
-        results = []
-        for p in players:
-            r = self._predict_points(p["player_id"], date, p.get("opponent"), p.get("is_home"))
-            results.append(r)
-        ranked = sorted(results, key=lambda r: -r["predicted_points"])
-        gap = round(ranked[0]["predicted_points"] - ranked[1]["predicted_points"], 1)
+        results = [self._predict_stat(p["player_id"], date, stat, p.get("opponent"), p.get("is_home")) for p in players]
+        ranked = sorted(results, key=lambda r: -r["predicted"])
+        gap = round(ranked[0]["predicted"] - ranked[1]["predicted"], 1)
+        typical = ranked[0]["typical_error"]
         return {
-            "date": str(pd.Timestamp(date).date()),
+            "stat": stat, "date": str(pd.Timestamp(date).date()),
             "ranking": [{"player": r["player"], "opponent": r["opponent"], "home": r["home"],
-                         "predicted_points": r["predicted_points"],
+                         "predicted": r["predicted"],
                          **({"range_low": r["range_low"], "range_high": r["range_high"]} if "range_low" in r else {})}
                         for r in ranked],
             "gap_between_top_two": gap,
-            "typical_error_points": TYPICAL_ERROR_POINTS,
-            "note": ("The gap is smaller than the model's typical error, so this is close to a toss-up."
-                     if gap < TYPICAL_ERROR_POINTS / 2 else
+            "typical_error": typical,
+            "note": ("The gap is smaller than half the model's typical error, so this is close to a toss-up."
+                     if gap < typical / 2 else
                      "The top pick is ahead by more than half the model's typical error, but a single game is noisy."),
         }
