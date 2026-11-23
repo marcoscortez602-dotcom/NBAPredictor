@@ -36,7 +36,7 @@ BOOTSTRAP = pd.DataFrame([
 # ---- 2025-26 test season, scored once per stat (final models refit on 2021-22 to 2024-25) ----------
 # range_coverage for points is filled in after `python src/prediction_ranges.py test-coverage`.
 TEST = pd.DataFrame([
-    ("Points",   5.0746, 4.9552, 0.1194, "0.0901 to 0.1494", 0.4191, 0.4547, None),
+    ("Points",   5.0746, 4.9552, 0.1194, "0.0901 to 0.1494", 0.4191, 0.4547, 0.811),
     ("Rebounds", 2.0102, 1.9689, 0.0413, "0.0312 to 0.0527", 0.3775, 0.4086, 0.804),
     ("Assists",  1.4935, 1.4638, 0.0297, "0.0219 to 0.0379", 0.4316, 0.4651, 0.822),
 ], columns=["Stat", "Season average MAE", "Blend MAE", "Gain", "95% interval of the gain",
