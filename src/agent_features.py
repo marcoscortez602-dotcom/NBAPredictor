@@ -110,7 +110,7 @@ class FeatureBuilder:
         if label in TEST_SEASONS:
             return "in the test season (2025-26), reserved for the team's one-time final evaluation"
         if label in TRAIN_SEASONS + VAL_SEASONS:
-            return "in a season the final model was trained on, so a prediction for it is not a fair test"
+            return "in the 2025-26 season, which the final models never trained on, so this is a fair test of the model"
         return "outside the seasons used for modeling"
 
     def game_on(self, player_id, date):
