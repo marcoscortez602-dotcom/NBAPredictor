@@ -7,7 +7,9 @@ points (ideally rebounds and assists) from information known before tip-off. It 
 custom matchup feature (P-Delta: how a player scores against specific defenders, shrunk for small
 samples) improves on simple averages.
 
-Last updated: 11/2/26
+How to run our Streamlit frontend: pull our latest code, then streamlit run src/app.py
+
+Last updated: 12/9/26
 
 ---
 
